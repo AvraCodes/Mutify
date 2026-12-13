@@ -22,6 +22,11 @@ final class Mutify: NSObject, NSApplicationDelegate, NSMenuDelegate {
         get { defaults.object(forKey: "savedVolume") as? Int }
         set { defaults.set(newValue, forKey: "savedVolume") }
     }
+    // True when the ad was muted with Spotify's own Mute button (needed for Connect devices like an Echo Dot).
+    var mutedByButton: Bool {
+        get { defaults.bool(forKey: "mutedByButton") }
+        set { defaults.set(newValue, forKey: "mutedByButton") }
+    }
     var enabled: Bool {
         get { defaults.object(forKey: "enabled") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "enabled") }
@@ -58,6 +63,8 @@ final class Mutify: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ws.addObserver(self, selector: #selector(appsChanged), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         ws.addObserver(self, selector: #selector(appsChanged), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         appsChanged()
+        // Accessibility lets Mutify press Spotify's Mute button, which also silences Connect devices.
+        AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
     // Reopening the app (Spotlight, Finder, Dock) reveals the hidden icon so settings and Quit stay reachable.
@@ -69,18 +76,19 @@ final class Mutify: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
-        if let v = savedVolume, spotifyRunning { setVolume(v); savedVolume = nil }
+        if spotifyRunning { unmute() }
     }
 
     var spotifyRunning: Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: spotifyID).isEmpty
     }
 
-    // Slow safety-net poll (for Connect devices or a missed notification) runs only while Spotify is open.
+    // Safety-net poll runs only while Spotify is open. Spotify doesn't always broadcast track changes
+    // when it plays on a Connect device, so this is what catches those ads.
     @objc func appsChanged() {
         if spotifyRunning, poll == nil {
-            poll = Timer.scheduledTimer(timeInterval: 5, target: self, selector: #selector(check), userInfo: nil, repeats: true)
-            poll?.tolerance = 2
+            poll = Timer.scheduledTimer(timeInterval: 2, target: self, selector: #selector(check), userInfo: nil, repeats: true)
+            poll?.tolerance = 0.5
             check()
         } else if !spotifyRunning {
             poll?.invalidate(); poll = nil
@@ -103,18 +111,65 @@ final class Mutify: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if ad && enabled && savedVolume == nil, let volume = Int(parts[1]) {
             savedVolume = max(volume, 1)  // never "restore" to 0
-            setVolume(0)
+            // The Mute button works on whatever device Spotify plays on, Echo Dot included.
+            // AppleScript volume only reaches this Mac's output, so it's the fallback.
+            mutedByButton = pressSpotifyButton("Mute")
+            if !mutedByButton { setVolume(0) }
             mutedCount += 1
-        } else if (!ad || !enabled) && out != "idle", let v = savedVolume {  // paused mid-ad: stay muted
-            setVolume(v)
-            savedVolume = nil
+        } else if (!ad || !enabled) && out != "idle" {  // paused mid-ad: stay muted
+            unmute()
         }
         note = out == "idle" ? "Spotify is paused" : ad ? (enabled ? "Ad playing — muted" : "Ad playing") : "Listening"
         updateIcon(muted: savedVolume != nil)
     }
 
+    func unmute() {
+        guard let v = savedVolume else { return }
+        if mutedByButton { _ = pressSpotifyButton("Unmute") } else { setVolume(v) }
+        savedVolume = nil
+        mutedByButton = false
+    }
+
+    /// Presses the Spotify button labelled exactly `label` ("Mute"/"Unmute") through Accessibility.
+    /// shortcut: matches Spotify's English labels only; add other languages if users need them.
+    func pressSpotifyButton(_ label: String) -> Bool {
+        guard AXIsProcessTrusted(),
+              let pid = NSRunningApplication.runningApplications(withBundleIdentifier: spotifyID).first?.processIdentifier
+        else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        // Spotify only builds its accessibility tree once asked; the first ask can take a moment.
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        for attempt in 0..<4 {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.25) }
+            if let button = findButton(app, label.lowercased()) {
+                return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+            }
+        }
+        return false
+    }
+
+    func findButton(_ root: AXUIElement, _ label: String) -> AXUIElement? {
+        func attr(_ e: AXUIElement, _ a: String) -> String? {
+            var v: AnyObject?
+            AXUIElementCopyAttributeValue(e, a as CFString, &v)
+            return v as? String
+        }
+        var queue = [root], seen = 0
+        while !queue.isEmpty && seen < 5000 {  // bounded breadth-first walk
+            let e = queue.removeFirst(); seen += 1
+            if attr(e, kAXRoleAttribute) == kAXButtonRole,
+               [kAXDescriptionAttribute, kAXTitleAttribute].contains(where: { attr(e, $0)?.lowercased() == label }) {
+                return e
+            }
+            var kids: AnyObject?
+            AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &kids)
+            queue += (kids as? [AXUIElement]) ?? []
+        }
+        return nil
+    }
+
     func setVolume(_ v: Int) {
-        // Spotify's volume drives whatever it's playing on: Mac speakers, Bluetooth, AirPlay, or a Connect device.
+        // Reaches whatever this Mac plays through: speakers, Bluetooth, AirPlay.
         NSAppleScript(source: "tell application \"Spotify\" to set sound volume to \(v)")?.executeAndReturnError(nil)
     }
 
@@ -145,6 +200,17 @@ final class Mutify: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let a = NSAlert(); a.messageText = "Couldn't change login item"; a.informativeText = error.localizedDescription; a.runModal()
         }
     }
+}
+
+if CommandLine.arguments.contains("--probe-mute") {
+    _ = NSApplication.shared
+    let m = Mutify()
+    let muted = m.pressSpotifyButton("Mute")
+    Thread.sleep(forTimeInterval: 4)
+    let unmuted = muted && m.pressSpotifyButton("Unmute")
+    try? "trusted=\(AXIsProcessTrusted()) muted=\(muted) unmuted=\(unmuted)\n"
+        .write(toFile: NSTemporaryDirectory() + "mutify-probe.txt", atomically: true, encoding: .utf8)
+    exit(0)
 }
 
 if CommandLine.arguments.contains("--selftest") {

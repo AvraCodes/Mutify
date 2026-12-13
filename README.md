@@ -17,11 +17,15 @@ Needs macOS 13 or later and the Xcode command-line tools.
 ./build.sh --install
 ```
 
-This builds `Mutify.app`, runs its self-test and copies it to `/Applications`. Open it and allow it to control Spotify when macOS asks.
+This builds `Mutify.app`, runs its self-test and copies it to `/Applications`. Open it and, when macOS asks, allow it to:
+
+- **control Spotify** (Automation), so it can see when an ad starts, and
+- **use Accessibility**, so it can press Spotify's own Mute button. That button silences whichever device Spotify is playing on, including Spotify Connect devices such as an Echo Dot, a smart TV or a speaker. Without Accessibility, Mutify can only mute sound coming out of this Mac.
 
 - The menu-bar icon only appears while an ad is muted. To reach the menu at other times (Mute Ads, Open at Login, Quit), open Mutify again from Spotlight and the icon shows for 15 seconds.
-- It waits for Spotify's track-change signal instead of polling, with a 5-second backup check only while Spotify is open.
-- It sets Spotify's own volume to 0 during an ad and puts your volume back afterwards, so other sound on your Mac isn't affected.
+- It waits for Spotify's track-change signal instead of polling, with a 2-second backup check only while Spotify is open (Spotify doesn't always send that signal when playing on a Connect device).
+- During an ad it presses Spotify's Mute button, then Unmute when the ad ends. If it can't (no Accessibility permission), it sets Spotify's volume to 0 and puts your volume back afterwards. Either way, other sound on your Mac isn't affected.
+- The Spotify desktop app must be open on the Mac, even when the music plays on another device, because that's where Mutify sees the ad.
 
 ## Browser extension
 
