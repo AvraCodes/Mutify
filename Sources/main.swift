@@ -211,7 +211,6 @@ if CommandLine.arguments.contains("--probe") {
     if let pid = NSRunningApplication.runningApplications(withBundleIdentifier: spotifyID).first?.processIdentifier {
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         Thread.sleep(forTimeInterval: 1.5)
         func attr(_ e: AXUIElement, _ a: String) -> String {
             var v: AnyObject?; AXUIElementCopyAttributeValue(e, a as CFString, &v); return (v as? String) ?? (v.map { "\($0)" } ?? "")
