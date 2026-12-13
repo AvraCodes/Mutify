@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Mutify",
+  "version": "1.0",
+  "description": "Mutes music and video tabs while an ad is playing, then unmutes when it ends.",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_icon": { "16": "icons/16.png", "48": "icons/48.png" }, "default_title": "Mutify" },
+  "permissions": ["storage"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": [
+      "https://open.spotify.com/*",
+      "https://music.youtube.com/*",
+      "https://www.youtube.com/*",
+      "https://soundcloud.com/*",
+      "https://www.pandora.com/*",
+      "https://www.deezer.com/*",
+      "https://music.amazon.com/*",
+      "https://music.amazon.in/*",
+      "https://music.amazon.co.uk/*",
+      "https://www.iheart.com/*",
+      "https://tunein.com/*",
+      "https://www.jiosaavn.com/*",
+      "https://gaana.com/*",
+      "https://wynk.in/*"
+    ],
+    "js": ["detect.js", "content.js"],
+    "run_at": "document_idle"
+  }]
+}
