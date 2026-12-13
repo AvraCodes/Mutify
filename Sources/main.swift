@@ -202,14 +202,37 @@ final class Mutify: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-if CommandLine.arguments.contains("--probe-mute") {
+// Diagnostic: `open -n -a Mutify --args --probe` lists Spotify's buttons, then tries Mute → 4 s → Unmute.
+// Writes $TMPDIR/mutify-probe.txt. Run it while Spotify plays on the device you want to test.
+if CommandLine.arguments.contains("--probe") {
     _ = NSApplication.shared
     let m = Mutify()
+    var lines = ["trusted=\(AXIsProcessTrusted())"]
+    if let pid = NSRunningApplication.runningApplications(withBundleIdentifier: spotifyID).first?.processIdentifier {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        Thread.sleep(forTimeInterval: 1.5)
+        func attr(_ e: AXUIElement, _ a: String) -> String {
+            var v: AnyObject?; AXUIElementCopyAttributeValue(e, a as CFString, &v); return (v as? String) ?? (v.map { "\($0)" } ?? "")
+        }
+        var queue = [root], seen = 0
+        while !queue.isEmpty && seen < 8000 {
+            let e = queue.removeFirst(); seen += 1
+            let role = attr(e, kAXRoleAttribute)
+            if role == kAXButtonRole || role == kAXSliderRole {
+                lines.append("\(role) desc=\(attr(e, kAXDescriptionAttribute)) title=\(attr(e, kAXTitleAttribute)) value=\(attr(e, kAXValueAttribute))")
+            }
+            var kids: AnyObject?; AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &kids)
+            queue += (kids as? [AXUIElement]) ?? []
+        }
+        lines.append("nodes=\(seen)")
+    }
     let muted = m.pressSpotifyButton("Mute")
     Thread.sleep(forTimeInterval: 4)
     let unmuted = muted && m.pressSpotifyButton("Unmute")
-    try? "trusted=\(AXIsProcessTrusted()) muted=\(muted) unmuted=\(unmuted)\n"
-        .write(toFile: NSTemporaryDirectory() + "mutify-probe.txt", atomically: true, encoding: .utf8)
+    lines.append("muted=\(muted) unmuted=\(unmuted)")
+    try? lines.joined(separator: "\n").write(toFile: NSTemporaryDirectory() + "mutify-probe.txt", atomically: true, encoding: .utf8)
     exit(0)
 }
 

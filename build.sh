@@ -33,7 +33,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
-codesign --force --sign - "$APP"
+# Designated requirement = bundle id only, so rebuilt copies keep their Accessibility/Automation grants.
+codesign --force --sign - -r='designated => identifier "app.mutify.Mutify"' "$APP"
 echo "Built $APP"
 if [[ "${1:-}" == "--install" ]]; then
   rm -rf /Applications/Mutify.app && cp -R "$APP" /Applications/ && echo "Installed to /Applications/Mutify.app"
